@@ -1,0 +1,9 @@
+{
+  "real_yield_move_bps_trigger": 10.0,
+  "real_yield_high_level_pct": 2.95,
+  "dxy_upper_break": 105.0,
+  "dxy_lower_break": 103.5,
+  "fed_prob_shift_pct_trigger": 10.0,
+  "fed_50bps_tail_trigger_pct": 10.0,
+  "event_surprise_trigger": 0.2
+}

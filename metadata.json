@@ -1,0 +1,6 @@
+{
+  "name": "MARC Gold",
+  "description": "Gold Macro Monitor watching 10-Year TIPS real yields (DFII10), DXY, Fed hike probabilities, and XAU/USD levels with Tier 1–4 alerts.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

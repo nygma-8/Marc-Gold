@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { computeDfii10Stats } from '../engine/researchMetrics.ts';
 import type { Dfii10Point } from '../types/macro.ts';
 
 interface Dfii10ChartProps {
@@ -59,6 +60,7 @@ export function Dfii10Chart({
 
   const activePoint = hoverIdx !== null && series[hoverIdx] ? series[hoverIdx] : series[series.length - 1];
   const activeIdx = hoverIdx !== null && series[hoverIdx] ? hoverIdx : series.length - 1;
+  const stats = computeDfii10Stats(series);
 
   return (
     <section className="bg-white border border-slate-200 rounded-lg p-6 flex flex-col justify-between h-full">
@@ -199,6 +201,25 @@ export function Dfii10Chart({
           })}
         </svg>
       </div>
+
+      {stats.count > 0 && (
+        <div
+          aria-label="DFII10 window statistical distribution"
+          className="mt-3 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[11px] font-mono text-slate-600 tabular-nums"
+        >
+          <span>
+            Window n={stats.count} · Mean {stats.meanPct?.toFixed(2)}% · Range{' '}
+            {stats.minPct?.toFixed(2)}%–{stats.maxPct?.toFixed(2)}%
+          </span>
+          <span>
+            σ {stats.stdDevBps?.toFixed(1)} bps · z{' '}
+            {stats.latestZScore !== null
+              ? `${stats.latestZScore >= 0 ? '+' : ''}${stats.latestZScore.toFixed(2)}`
+              : '0.00'}{' '}
+            · {stats.percentileRank}th pct
+          </span>
+        </div>
+      )}
     </section>
   );
 }

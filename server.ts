@@ -80,6 +80,7 @@ const DELIVERIES_LOG_FILE = path.join(LOG_DIR, 'alert_deliveries.jsonl');
 const POSTED_ARTICLES_FILE = path.join(STATE_DIR, 'posted_articles.json');
 const MONTHLY_EVENTS_FILE = path.join(STATE_DIR, 'monthly_events.json');
 const NOTIFICATIONS_FILE = path.join(STATE_DIR, 'notifications.json');
+const WEBHOOK_CONFIG_FILE = path.join(STATE_DIR, 'webhook_config.json');
 
 const ENV_MAP: Partial<Record<keyof AlertConfig, string>> = {
   real_yield_move_bps_trigger: 'MACRO_REAL_YIELD_MOVE_BPS',
@@ -236,6 +237,19 @@ function isSafeWebhookUrl(rawUrl: string): { ok: boolean; reason?: string } {
           'URL points to a public website homepage, not a webhook endpoint. Use a Discord/Slack/API webhook URL or leave blank for Dry Run.',
       };
     }
+    if (
+      (host === 'discord.com' ||
+        host === 'discordapp.com' ||
+        host === 'ptb.discord.com' ||
+        host === 'canary.discord.com') &&
+      parsed.pathname.startsWith('/channels/')
+    ) {
+      return {
+        ok: false,
+        reason:
+          'That is a Discord channel link, not a Webhook URL. In Discord, open Channel Settings -> Integrations -> Webhooks -> Copy Webhook URL (https://discord.com/api/webhooks/...).',
+      };
+    }
     return { ok: true };
   } catch {
     return { ok: false, reason: 'Invalid URL syntax.' };
@@ -261,10 +275,10 @@ function formatWebhookBody(url: string, payload: Record<string, unknown>): Recor
   }
 
   const guidance = payload.analyst_guidance as Record<string, unknown> | undefined;
-  if (guidance && typeof guidance.recommended_action === 'string') {
+  if (guidance && typeof guidance.recommended_action === 'string' && guidance.recommended_action.trim()) {
     return {
       username: 'MARC Gold Minibot',
-      content: guidance.recommended_action.slice(0, 1900),
+      content: guidance.recommended_action.trim().slice(0, 1900),
     };
   }
 
@@ -273,10 +287,11 @@ function formatWebhookBody(url: string, payload: Record<string, unknown>): Recor
   const title = String(payload.title ?? 'MARC Gold Alert');
   const message = String(payload.message ?? '');
   const isFallback = Boolean(payload.is_fallback);
+  const content = `**[Tier ${tier}] ${title}**\n${message}\n\`${code}\`${isFallback ? ' · UNVERIFIED / STALE FALLBACK' : ''}`.trim();
 
   return {
     username: 'MARC Gold Monitor',
-    content: `**[Tier ${tier}] ${title}**\n${message}\n\`${code}\`${isFallback ? ' · UNVERIFIED / STALE FALLBACK' : ''}`.slice(0, 1900),
+    content: (content || 'MARC Gold Macro Monitor Update').slice(0, 1900),
   };
 }
 
@@ -361,9 +376,35 @@ const parsedEnvInterval = Number(
 const defaultInterval =
   Number.isFinite(parsedEnvInterval) && parsedEnvInterval >= 15 ? parsedEnvInterval : 300;
 
-const rawEnvWebhookUrl = (process.env.ALERT_WEBHOOK_URL || '').trim();
-let runtimeWebhookUrl =
-  rawEnvWebhookUrl && isSafeWebhookUrl(rawEnvWebhookUrl).ok ? rawEnvWebhookUrl : '';
+interface PersistedWebhookConfig {
+  webhook_url?: string;
+  auto_post_daily_articles?: boolean;
+}
+
+function loadPersistedWebhookSettings(): PersistedWebhookConfig {
+  try {
+    if (!fs.existsSync(WEBHOOK_CONFIG_FILE)) return {};
+    const parsed = JSON.parse(fs.readFileSync(WEBHOOK_CONFIG_FILE, 'utf-8')) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    return parsed as PersistedWebhookConfig;
+  } catch {
+    return {};
+  }
+}
+
+function savePersistedWebhookSettings(patch: PersistedWebhookConfig): void {
+  const current = loadPersistedWebhookSettings();
+  atomicWriteJson(WEBHOOK_CONFIG_FILE, { ...current, ...patch });
+}
+
+const persistedWebhookSettings = loadPersistedWebhookSettings();
+const rawEnvAlertUrl = (process.env.ALERT_WEBHOOK_URL || '').trim();
+const rawEnvDiscordUrl = (process.env.DISCORD_WEBHOOK_URL || '').trim();
+const rawSavedWebhookUrl = (persistedWebhookSettings.webhook_url || '').trim();
+
+let runtimeWebhookUrl = [rawEnvAlertUrl, rawEnvDiscordUrl, rawSavedWebhookUrl].find(
+  (candidate) => Boolean(candidate) && isSafeWebhookUrl(candidate).ok
+) || '';
 const webhookAuthToken = (process.env.ALERT_WEBHOOK_AUTH_TOKEN || '').trim();
 let lockActive = false;
 let loopTimer: ReturnType<typeof setInterval> | null = null;
@@ -407,7 +448,10 @@ const runtimeState: MonitorDashboardState = {
     xau_feed_configured: isSafeFeedUrl((process.env.XAU_USD_FEED_URL || '').trim()).ok,
     fred_key_configured: Boolean((process.env.FRED_API_KEY || '').trim()),
     market_key_configured: Boolean((process.env.MARKET_DATA_API_KEY || '').trim()),
-    auto_post_daily_articles: process.env.AUTO_POST_DAILY_ARTICLES === 'true',
+    auto_post_daily_articles:
+      process.env.AUTO_POST_DAILY_ARTICLES !== undefined
+        ? process.env.AUTO_POST_DAILY_ARTICLES === 'true'
+        : Boolean(persistedWebhookSettings.auto_post_daily_articles),
   },
   monthly_cycle: {
     ...getActiveMonthChecklist(),
@@ -539,7 +583,7 @@ async function pushNotificationRecord(input: {
   const badgeDisplay = unreadCount > 99 ? '99+' : String(unreadCount);
 
   const discordUrl = (process.env.DISCORD_WEBHOOK_URL || '').trim();
-  if (discordUrl && isDiscordWebhookUrl(discordUrl)) {
+  if (discordUrl && discordUrl !== runtimeWebhookUrl && isDiscordWebhookUrl(discordUrl)) {
     const safeCheck = isSafeWebhookUrl(discordUrl);
     if (safeCheck.ok) {
       const embed: Record<string, unknown> = {
@@ -1148,17 +1192,74 @@ async function startServer(): Promise<void> {
     res.json({ ok: true, state: runtimeState });
   });
 
-  app.post('/api/webhook/test', async (req, res) => {
-    const body = (req.body || {}) as { webhook_url?: string };
-    const candidateUrl =
-      typeof body.webhook_url === 'string' ? body.webhook_url.trim() : runtimeWebhookUrl;
-
-    if (typeof body.webhook_url === 'string') {
-      runtimeWebhookUrl = candidateUrl;
-      runtimeState.scheduler.webhook_configured = Boolean(runtimeWebhookUrl);
-      runtimeState.scheduler.webhook_url_masked = maskWebhookUrl(runtimeWebhookUrl);
+  app.post('/api/webhook/save', (req, res) => {
+    const body = (req.body || {}) as { webhook_url?: string; clear?: boolean };
+    if (body.clear) {
+      runtimeWebhookUrl = '';
+      runtimeState.scheduler.webhook_configured = false;
+      runtimeState.scheduler.webhook_url_masked = '';
+      savePersistedWebhookSettings({ webhook_url: '' });
+      res.json({
+        ok: true,
+        detail: 'Webhook cleared. Monitor returned to Dry Run mode.',
+        state: runtimeState,
+      });
+      return;
     }
 
+    const candidateUrl = typeof body.webhook_url === 'string' ? body.webhook_url.trim() : '';
+    if (!candidateUrl) {
+      res.json({
+        ok: false,
+        detail: 'Paste a Discord or Slack/API webhook URL before saving.',
+        state: runtimeState,
+      });
+      return;
+    }
+
+    const safety = isSafeWebhookUrl(candidateUrl);
+    if (!safety.ok) {
+      res.json({
+        ok: false,
+        detail: safety.reason || 'Invalid webhook URL.',
+        state: runtimeState,
+      });
+      return;
+    }
+
+    runtimeWebhookUrl = candidateUrl;
+    runtimeState.scheduler.webhook_configured = true;
+    runtimeState.scheduler.webhook_url_masked = maskWebhookUrl(runtimeWebhookUrl);
+    savePersistedWebhookSettings({ webhook_url: runtimeWebhookUrl });
+    res.json({
+      ok: true,
+      detail: `Saved webhook target (${runtimeState.scheduler.webhook_url_masked}). Alerts, digests, and articles will now deliver here.`,
+      state: runtimeState,
+    });
+  });
+
+  app.post('/api/webhook/test', async (req, res) => {
+    const body = (req.body || {}) as { webhook_url?: string };
+    const providedUrl = typeof body.webhook_url === 'string' ? body.webhook_url.trim() : '';
+
+    if (providedUrl) {
+      const safety = isSafeWebhookUrl(providedUrl);
+      if (!safety.ok) {
+        res.json({
+          ok: false,
+          mode: 'invalid',
+          detail: safety.reason || 'Invalid webhook URL.',
+          state: runtimeState,
+        });
+        return;
+      }
+      runtimeWebhookUrl = providedUrl;
+      runtimeState.scheduler.webhook_configured = true;
+      runtimeState.scheduler.webhook_url_masked = maskWebhookUrl(runtimeWebhookUrl);
+      savePersistedWebhookSettings({ webhook_url: runtimeWebhookUrl });
+    }
+
+    const targetUrl = providedUrl || runtimeWebhookUrl;
     const sampleAlert = runtimeState.alerts[0]?.payload || {
       schema: 'marc-gold.alert.v1',
       tier: 4,
@@ -1171,11 +1272,11 @@ async function startServer(): Promise<void> {
       observed_at: new Date().toISOString(),
     };
 
-    if (!candidateUrl) {
+    if (!targetUrl) {
       res.json({
         ok: true,
         mode: 'dry_run',
-        detail: 'Dry-run validation succeeded. No ALERT_WEBHOOK_URL configured.',
+        detail: 'Dry-run validation succeeded. Paste your Discord Webhook URL above to deliver live updates.',
         payload: sampleAlert,
         state: runtimeState,
       });
@@ -1183,7 +1284,7 @@ async function startServer(): Promise<void> {
     }
 
     const result = await dispatchWebhookWithRetry(
-      candidateUrl,
+      targetUrl,
       sampleAlert,
       webhookAuthToken,
       runtimeState.config.request_timeout_sec,
@@ -1546,6 +1647,9 @@ async function startServer(): Promise<void> {
   app.post('/api/articles/autopost', (req, res) => {
     const body = (req.body || {}) as { enabled?: boolean };
     runtimeState.scheduler.auto_post_daily_articles = Boolean(body.enabled);
+    savePersistedWebhookSettings({
+      auto_post_daily_articles: runtimeState.scheduler.auto_post_daily_articles,
+    });
     res.json({
       ok: true,
       auto_post_enabled: Boolean(runtimeState.scheduler.auto_post_daily_articles),

@@ -522,6 +522,9 @@ test('Console hygiene & webhook safety: favicon data URI, lazy Firebase Auth, an
   assert.match(appSource, /if \(!emailDraft\) return;\s*const unsubscribe = initGmailAuth\(/);
   assert.match(authSource, /function getLazyFirebaseAuth\(/);
   assert.match(serverSource, /isMisconfiguredWebpageUrl/);
+  assert.match(serverSource, /WEBHOOK_CONFIG_FILE/);
+  assert.match(serverSource, /\/api\/webhook\/save/);
+  assert.match(serverSource, /rawEnvDiscordUrl/);
 });
 
 test('Live news feed parser extracts RSS media images and DailyArticlesView aligns thumbnails with live feeds', () => {
@@ -655,6 +658,40 @@ test('LiveXauChart renders timeframes, spot/delta readout, and news-to-price fol
   assert.match(chartHtml, /3,794\.00/);
   assert.match(chartHtml, /Wire Sync:/);
   assert.match(chartHtml, /Gold holds near \$3,794 ahead of FOMC decision/);
+  assert.match(chartHtml, /Bar σ/);
 });
+
+test('Economist research upgrades: Dfii10Chart statistics, COT provenance, methodology guide, and Playbook live sync + sources', () => {
+  const state = buildFixtureState();
+  const monitorHtml = renderToStaticMarkup(
+    React.createElement(MonitorView, {
+      state,
+      isRunning: false,
+      onEvaluateCustom: async () => {},
+      onResetRun: async () => {},
+      onNavigateToAlerts: () => {},
+    })
+  );
+
+  assert.match(monitorHtml, /DFII10 window statistical distribution/);
+  assert.match(monitorHtml, /Window n=3 · Mean 2\.90%/);
+  assert.match(monitorHtml, /\(Baseline Input — Manual Update\)/);
+  assert.match(monitorHtml, /Economic Transmission &amp; Methodology Reference/);
+  assert.match(monitorHtml, /Export DFII10 CSV/);
+  assert.match(monitorHtml, /Export Research JSON/);
+
+  const playbookLiveHtml = renderToStaticMarkup(
+    React.createElement(PlaybookView, {
+      snapshot: state.snapshot,
+      onSimulateScenario: async () => {},
+    })
+  );
+  assert.match(playbookLiveHtml, /Active Observation Date/);
+  assert.match(playbookLiveHtml, /2026-12-03/);
+  assert.match(playbookLiveHtml, /Export Log \(\.md\)/);
+  assert.match(playbookLiveHtml, /Primary Research Sources &amp; Methodological Limits/);
+  assert.match(playbookLiveHtml, /https:\/\/fred\.stlouisfed\.org\/series\/DFII10/);
+});
+
 
 

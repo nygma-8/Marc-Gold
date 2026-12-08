@@ -26,6 +26,14 @@ interface AlertsViewProps {
     mode: string;
     detail: string;
   }>;
+  onSaveWebhook?: (webhookUrl: string) => Promise<{
+    ok: boolean;
+    detail: string;
+  }>;
+  onClearWebhook?: () => Promise<{
+    ok: boolean;
+    detail: string;
+  }>;
   onClearAlerts: () => Promise<void>;
   onEmailAlert: (alert: MacroAlert) => void;
 }
@@ -37,6 +45,8 @@ export function AlertsView({
   snapshot,
   config,
   onTestWebhook,
+  onSaveWebhook,
+  onClearWebhook,
   onClearAlerts,
   onEmailAlert,
 }: AlertsViewProps) {
@@ -47,6 +57,7 @@ export function AlertsView({
   const [webhookInput, setWebhookInput] = useState('');
   const [webhookFeedback, setWebhookFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [testingWebhook, setTestingWebhook] = useState(false);
+  const [savingWebhook, setSavingWebhook] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const deduplicatedAlerts = useMemo(
@@ -107,6 +118,31 @@ export function AlertsView({
     }
   };
 
+  const handleSaveOnly = async () => {
+    if (!onSaveWebhook) return;
+    setSavingWebhook(true);
+    setWebhookFeedback(null);
+    try {
+      const result = await onSaveWebhook(webhookInput.trim());
+      setWebhookFeedback({ ok: result.ok, text: result.detail });
+    } finally {
+      setSavingWebhook(false);
+    }
+  };
+
+  const handleClearTarget = async () => {
+    if (!onClearWebhook) return;
+    setSavingWebhook(true);
+    setWebhookFeedback(null);
+    try {
+      const result = await onClearWebhook();
+      setWebhookInput('');
+      setWebhookFeedback({ ok: result.ok, text: result.detail });
+    } finally {
+      setSavingWebhook(false);
+    }
+  };
+
   const handleCopyJson = async (alert: MacroAlert) => {
     try {
       await navigator.clipboard.writeText(formatAlertJson(alert));
@@ -140,29 +176,59 @@ export function AlertsView({
           </div>
         </div>
 
-        <form onSubmit={handleDispatchTest} className="mt-4 flex flex-col sm:flex-row gap-3">
-          <div className="flex-1">
+        <form onSubmit={handleDispatchTest} className="mt-4 flex flex-col sm:flex-row gap-2.5">
+          <div className="flex-1 min-w-0">
             <label htmlFor="webhook-url-input" className="sr-only">
               Webhook Target URL (optional for dry run)
             </label>
             <input
               id="webhook-url-input"
               type="url"
-              placeholder="https://discord.com/api/webhooks/... (leave blank for dry run)"
+              placeholder="https://discord.com/api/webhooks/... (leave blank to test saved target)"
               value={webhookInput}
               onChange={(e) => setWebhookInput(e.target.value)}
               className="w-full px-3.5 py-2 text-sm font-mono bg-white border border-slate-300 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
             />
           </div>
-          <button
-            type="submit"
-            disabled={testingWebhook}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-60 rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
-          >
-            <Send className="w-4 h-4" aria-hidden="true" />
-            <span>{testingWebhook ? 'Dispatching...' : 'Test Webhook'}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {onSaveWebhook && (
+              <button
+                type="button"
+                onClick={handleSaveOnly}
+                disabled={savingWebhook || testingWebhook || !webhookInput.trim()}
+                className="inline-flex items-center justify-center px-3.5 py-2 text-sm font-medium text-slate-800 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+              >
+                <span>{savingWebhook ? 'Saving...' : 'Save URL'}</span>
+              </button>
+            )}
+            <button
+              type="submit"
+              disabled={testingWebhook || savingWebhook}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-60 rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+            >
+              <Send className="w-4 h-4" aria-hidden="true" />
+              <span>{testingWebhook ? 'Dispatching...' : 'Test Webhook'}</span>
+            </button>
+            {onClearWebhook && scheduler.webhook_configured && (
+              <button
+                type="button"
+                onClick={handleClearTarget}
+                disabled={savingWebhook || testingWebhook}
+                className="inline-flex items-center justify-center px-3 py-2 text-sm font-medium text-slate-600 hover:text-red-700 border border-slate-200 rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+              >
+                <span>Disconnect</span>
+              </button>
+            )}
+          </div>
         </form>
+
+        <p className="mt-2.5 text-xs text-slate-500 leading-relaxed">
+          Discord setup: open your Discord channel →{' '}
+          <span className="font-medium text-slate-700">Edit Channel → Integrations → Webhooks → Copy Webhook URL</span>{' '}
+          (starts with <span className="font-mono text-slate-700">https://discord.com/api/webhooks/</span>).
+          {!scheduler.running &&
+            ' Automated background updates also require starting the Scheduled Runner in Runner & Logs.'}
+        </p>
 
         {webhookFeedback && (
           <p

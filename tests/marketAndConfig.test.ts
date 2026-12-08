@@ -26,12 +26,20 @@ import {
 } from '../src/engine/navigatorPanel.ts';
 import { parseFredCsv } from '../src/server/fredAdapter.ts';
 import {
+  computeDfii10Stats,
+  computeXauWindowStats,
+  formatDfii10Csv,
+  formatResearchPacketJson,
+  formatWeeklyLogMarkdown,
+  isDefaultCotBaseline,
+} from '../src/engine/researchMetrics.ts';
+import {
   computeFedProbabilitiesFromRates,
   fetchDxyQuote,
   fetchXauUsdQuote,
 } from '../src/server/marketFeeds.ts';
 import { classifyDomainArticle, parseRssItems } from '../src/server/newsFeeds.ts';
-import type { MacroSnapshot } from '../src/types/macro.ts';
+import type { MacroSnapshot, MonitorDashboardState } from '../src/types/macro.ts';
 
 test('validateAlertConfig accepts valid thresholds and rejects invalid bounds', () => {
   const valid = validateAlertConfig({
@@ -385,6 +393,135 @@ test('renderNavigatorPanel, getNavigatorData, and withNavigator digest option wo
   assert.ok(withNavDigest.includes('[1. WHERE TO START]'));
   assert.ok(!withNavDigest.includes('[2. HOW TO READ THE INDICATORS]'));
 });
+
+test('researchMetrics computes empirical DFII10 & XAU stats and formats CSV/JSON/Markdown exports cleanly', () => {
+  const emptyStats = computeDfii10Stats([]);
+  assert.equal(emptyStats.count, 0);
+  assert.equal(emptyStats.latestZScore, null);
+
+  const singleStats = computeDfii10Stats([{ date: '2026-12-01', value: 2.9 }]);
+  assert.equal(singleStats.count, 1);
+  assert.equal(singleStats.stdDevBps, 0);
+  assert.equal(singleStats.latestZScore, 0);
+  assert.equal(singleStats.percentileRank, 100);
+
+  const seriesStats = computeDfii10Stats([
+    { date: '2026-12-01', value: 2.8 },
+    { date: '2026-12-02', value: 2.9 },
+    { date: '2026-12-03', value: 3.0 },
+  ]);
+  assert.equal(seriesStats.count, 3);
+  assert.equal(seriesStats.meanPct, 2.9);
+  assert.equal(seriesStats.minPct, 2.8);
+  assert.equal(seriesStats.maxPct, 3.0);
+  assert.equal(seriesStats.periodChangeBps, 20.0);
+  assert.equal(seriesStats.percentileRank, 100);
+  assert.ok((seriesStats.latestZScore ?? 0) > 1.0);
+
+  const xauStats = computeXauWindowStats([
+    { timestamp: '2026-12-07T00:00:00Z', price: 3700, high: 3720, low: 3690 },
+    { timestamp: '2026-12-07T01:00:00Z', price: 3737, high: 3750, low: 3700 },
+    { timestamp: '2026-12-07T02:00:00Z', price: 3700, high: 3740, low: 3685 },
+  ]);
+  assert.equal(xauStats.barCount, 3);
+  assert.equal(xauStats.windowReturnPct, 0);
+  assert.equal(xauStats.sessionHigh, 3750);
+  assert.equal(xauStats.sessionLow, 3685);
+  assert.ok(xauStats.highLowRangePct > 1.7);
+  assert.ok(xauStats.realizedBarVolPct > 0.9);
+
+  assert.equal(
+    isDefaultCotBaseline(
+      evaluateCotPositioning({
+        managedMoneyLongs: 142000,
+        managedMoneyShorts: 104000,
+        openInterest: 510000,
+      })
+    ),
+    true
+  );
+  assert.equal(
+    isDefaultCotBaseline(
+      evaluateCotPositioning({
+        managedMoneyLongs: 190000,
+        managedMoneyShorts: 60000,
+        openInterest: 510000,
+      })
+    ),
+    false
+  );
+
+  const csv = formatDfii10Csv([{ date: '2026-12-03', value: 2.95 }]);
+  assert.equal(csv, 'date,dfii10_pct\n2026-12-03,2.95');
+
+  const md = formatWeeklyLogMarkdown({
+    weekOf: '2026-12-08',
+    sundayChecked: true,
+    sundayNotes: 'XAU $3,794',
+    fedChecked: false,
+    fedNotes: '',
+    dailyChecked: false,
+    dailyNotes: '',
+    reactionChecked: false,
+    reactionNotes: '',
+    fridayChecked: false,
+    fridayNotes: '',
+    verdict: 'Range-Bound',
+    thesis: 'Watching DFII10 at 2.95%',
+  });
+  assert.ok(md.includes('# MARC Gold Weekly Macro Research Log — Week of 2026-12-08'));
+  assert.ok(md.includes('[x] **Sunday Baseline:** XAU $3,794'));
+  assert.ok(md.includes('https://fred.stlouisfed.org/series/DFII10'));
+
+  const mockState: MonitorDashboardState = {
+    snapshot: {
+      timestamp: '2026-12-08T00:00:00.000Z',
+      dfii10_pct: 2.95,
+      dfii10_prev_pct: 2.89,
+      dfii10_move_bps: 6.0,
+      dfii10_observation_date: '2026-12-03',
+      dxy: 104.9,
+      fed_25bps_prob_pct: 91.0,
+      fed_25bps_prev_prob_pct: 90.0,
+      fed_50bps_tail_pct: 5.0,
+      xauusd_spot: 3794.0,
+      xauusd_support: 3630.0,
+      xauusd_resistance: 3820.0,
+      event_name: 'FOMC',
+      event_surprise_z: 0,
+      is_fallback: false,
+      stale_feeds: [],
+      feeds: [],
+    },
+    dfii10_series: [{ date: '2026-12-03', value: 2.95 }],
+    config: DEFAULT_ALERT_CONFIG,
+    config_sources: Object.fromEntries(
+      Object.keys(DEFAULT_ALERT_CONFIG).map((k) => [k, 'default'])
+    ) as MonitorDashboardState['config_sources'],
+    alerts: [],
+    cooldowns: {},
+    run_logs: [],
+    scheduler: {
+      running: false,
+      interval_seconds: 300,
+      last_run_at: null,
+      next_run_at: null,
+      lock_active: false,
+      webhook_configured: false,
+      webhook_url_masked: 'Not configured',
+      webhook_auth_configured: false,
+      dxy_feed_configured: false,
+      xau_feed_configured: false,
+      fred_key_configured: false,
+      market_key_configured: false,
+    },
+  };
+  const packet = JSON.parse(formatResearchPacketJson(mockState));
+  assert.equal(packet.schema, 'marc-gold-research-packet-v1');
+  assert.equal(packet.dfii10_statistics.count, 1);
+  assert.ok(Array.isArray(packet.primary_sources) && packet.primary_sources.length >= 4);
+});
+
 
 
 

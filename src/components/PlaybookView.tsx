@@ -1,8 +1,11 @@
 import { useEffect, useState } from 'react';
-import { BookOpen, Play, RotateCcw } from 'lucide-react';
-import type { SnapshotInputOverride } from '../types/macro.ts';
+import { BookOpen, Download, ExternalLink, Play, RotateCcw } from 'lucide-react';
+import { formatWeeklyLogMarkdown } from '../engine/researchMetrics.ts';
+import { triggerTextDownload } from '../lib/downloadFile.ts';
+import type { MacroSnapshot, SnapshotInputOverride } from '../types/macro.ts';
 
 interface PlaybookViewProps {
+  snapshot?: MacroSnapshot;
   onSimulateScenario: (override: SnapshotInputOverride) => Promise<void>;
 }
 
@@ -164,7 +167,7 @@ const DEFAULT_LOG: WeeklyLogState = {
 
 const STORAGE_KEY = 'marc-gold-weekly-log-v1';
 
-export function PlaybookView({ onSimulateScenario }: PlaybookViewProps) {
+export function PlaybookView({ snapshot, onSimulateScenario }: PlaybookViewProps) {
   const [runningScenarioId, setRunningScenarioId] = useState<string | null>(null);
   const [log, setLog] = useState<WeeklyLogState>(() => {
     try {
@@ -198,27 +201,40 @@ export function PlaybookView({ onSimulateScenario }: PlaybookViewProps) {
       {/* Cycle Context Strip */}
       <section className="bg-white border border-slate-200 rounded-lg grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
         <div className="p-5">
-          <div className="text-xs font-medium text-slate-500">Reference Date</div>
+          <div className="text-xs font-medium text-slate-500">
+            {snapshot ? 'Active Observation Date' : 'Reference Date'}
+          </div>
           <div className="mt-1.5 font-display text-base font-semibold text-slate-900">
-            December 6, 2026
+            {snapshot ? snapshot.dfii10_observation_date : 'December 6, 2026'}
           </div>
         </div>
         <div className="p-5">
-          <div className="text-xs font-medium text-slate-500">2026 Cycle Context</div>
+          <div className="text-xs font-medium text-slate-500">
+            {snapshot ? 'XAU/USD Spot & Zones' : '2026 Cycle Context'}
+          </div>
           <div className="mt-1.5 font-mono text-base font-semibold text-slate-900 tabular-nums">
-            ~$5,589 Peak → ~$3,650–$3,795
+            {snapshot
+              ? `$${snapshot.xauusd_spot.toLocaleString('en-US', {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                })} ($${snapshot.xauusd_support.toFixed(0)}–$${snapshot.xauusd_resistance.toFixed(0)})`
+              : '~$5,589 Peak → ~$3,650–$3,795'}
           </div>
         </div>
         <div className="p-5">
           <div className="text-xs font-medium text-slate-500">10Y TIPS Yield (DFII10)</div>
           <div className="mt-1.5 font-mono text-base font-semibold text-slate-900 tabular-nums">
-            2.95% (Dec 3) / 2.89% (Dec 4)
+            {snapshot
+              ? `${snapshot.dfii10_pct.toFixed(2)}% (${snapshot.dfii10_move_bps >= 0 ? '+' : ''}${snapshot.dfii10_move_bps.toFixed(1)} bps)`
+              : '2.95% (Dec 3) / 2.89% (Dec 4)'}
           </div>
         </div>
         <div className="p-5">
-          <div className="text-xs font-medium text-slate-500">Immediate Catalysts</div>
+          <div className="text-xs font-medium text-slate-500">
+            {snapshot ? 'Active Macro Context' : 'Immediate Catalysts'}
+          </div>
           <div className="mt-1.5 font-display text-base font-semibold text-amber-800">
-            FOMC Dec 9 &amp; CPI Dec 10
+            {snapshot ? snapshot.event_name : 'FOMC Dec 9 & CPI Dec 10'}
           </div>
         </div>
       </section>
@@ -346,7 +362,7 @@ export function PlaybookView({ onSimulateScenario }: PlaybookViewProps) {
             </p>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
             <label htmlFor="weekly-log-date" className="text-xs font-medium text-slate-600">
               Week of
             </label>
@@ -357,6 +373,20 @@ export function PlaybookView({ onSimulateScenario }: PlaybookViewProps) {
               onChange={(e) => setLog((prev) => ({ ...prev, weekOf: e.target.value }))}
               className="px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
             />
+            <button
+              type="button"
+              onClick={() =>
+                triggerTextDownload(
+                  `marc-gold-weekly-log-${log.weekOf}.md`,
+                  formatWeeklyLogMarkdown(log),
+                  'text/markdown;charset=utf-8'
+                )
+              }
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+            >
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Export Log (.md)</span>
+            </button>
             <button
               type="button"
               onClick={() => setLog(DEFAULT_LOG)}
@@ -462,6 +492,56 @@ export function PlaybookView({ onSimulateScenario }: PlaybookViewProps) {
                 className="w-full px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
               />
             </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Primary Research Sources & Methodological Scope */}
+      <section
+        aria-label="Primary research sources and methodological limits"
+        className="bg-white border border-slate-200 rounded-lg p-6"
+      >
+        <div className="flex flex-wrap items-baseline justify-between gap-2 pb-3 border-b border-slate-100">
+          <h2 className="font-display text-base font-semibold text-slate-900">
+            Primary Research Sources &amp; Methodological Limits
+          </h2>
+          <span className="text-xs font-mono text-slate-500">
+            Reproducible Economic Desk Citations
+          </span>
+        </div>
+        <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4 text-xs leading-relaxed text-slate-600">
+          <div className="space-y-1.5">
+            <div className="font-semibold text-slate-900">Official Data Citations</div>
+            <ul className="space-y-1">
+              {[
+                { label: 'FRED DFII10 — 10Y TIPS Real Yield', url: 'https://fred.stlouisfed.org/series/DFII10' },
+                { label: 'FRED DFF — Effective Federal Funds Rate', url: 'https://fred.stlouisfed.org/series/DFF' },
+                { label: 'Federal Reserve FOMC Calendar & Statements', url: 'https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm' },
+                { label: 'CFTC Disaggregated Commitments of Traders', url: 'https://www.cftc.gov/MarketReports/CommitmentsofTraders/index.htm' },
+                { label: 'BLS (CPI / NFP) & BEA (PCE / GDP) & World Gold Council', url: 'https://www.gold.org/' },
+              ].map((src) => (
+                <li key={src.label}>
+                  <a
+                    href={src.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-amber-800 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 rounded"
+                  >
+                    <span>{src.label}</span>
+                    <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
+          <div className="space-y-1.5">
+            <div className="font-semibold text-slate-900">Methodological Assumptions &amp; Scope</div>
+            <p>
+              Event-matrix scenarios above represent simplified linear sensitivity baselines (holding cross-asset risk premia constant). Real-world gold regimes shift non-linearly during sovereign credit stress, central-bank reserve reallocation, or inflation-expectation de-anchoring.
+            </p>
+            <p>
+              CFTC COT values default to a static reference baseline unless manually updated from weekly CFTC Friday releases in the Monitor Snapshot Evaluator.
+            </p>
           </div>
         </div>
       </section>

@@ -149,6 +149,40 @@ export default function App() {
     }
   };
 
+  const handleSaveWebhook = async (webhookUrl: string) => {
+    const res = await fetch('/api/webhook/save', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ webhook_url: webhookUrl }),
+    });
+    const data = (await res.json()) as {
+      ok: boolean;
+      detail: string;
+      state?: MonitorDashboardState;
+    };
+    if (data.state) {
+      setState(data.state);
+    }
+    return { ok: data.ok, detail: data.detail };
+  };
+
+  const handleClearWebhook = async () => {
+    const res = await fetch('/api/webhook/save', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ clear: true }),
+    });
+    const data = (await res.json()) as {
+      ok: boolean;
+      detail: string;
+      state?: MonitorDashboardState;
+    };
+    if (data.state) {
+      setState(data.state);
+    }
+    return { ok: data.ok, detail: data.detail };
+  };
+
   const handleTestWebhook = async (webhookUrl: string) => {
     const res = await fetch('/api/webhook/test', {
       method: 'POST',
@@ -433,6 +467,8 @@ export default function App() {
                     snapshot={state.snapshot}
                     config={state.config}
                     onTestWebhook={handleTestWebhook}
+                    onSaveWebhook={handleSaveWebhook}
+                    onClearWebhook={handleClearWebhook}
                     onClearAlerts={handleClearAlerts}
                     onEmailAlert={handleOpenEmailAlert}
                   />
@@ -447,7 +483,10 @@ export default function App() {
                   />
                 )}
                 {activeSection === 'playbook' && (
-                  <PlaybookView onSimulateScenario={handleSimulateFromPlaybook} />
+                  <PlaybookView
+                    snapshot={state.snapshot}
+                    onSimulateScenario={handleSimulateFromPlaybook}
+                  />
                 )}
                 {activeSection === 'runner' && (
                   <RunnerView

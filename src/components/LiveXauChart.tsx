@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, Clock, ExternalLink, TrendingDown, TrendingUp } from 'lucide-react';
+import { computeXauWindowStats } from '../engine/researchMetrics.ts';
 import type {
   DailyArticle,
   MacroSnapshot,
@@ -315,23 +316,17 @@ export function LiveXauChart({
   const plotW = width - padLeft - padRight;
   const plotH = height - padTop - padBottom;
 
+  const windowStats = useMemo(() => computeXauWindowStats(points), [points]);
+
   const { sessionHigh, sessionLow } = useMemo(() => {
     if (points.length === 0) {
       return { sessionHigh: effectiveChart.spot, sessionLow: effectiveChart.spot };
     }
-    let hi = -Infinity;
-    let lo = Infinity;
-    for (const pt of points) {
-      const h = pt.high ?? pt.price;
-      const l = pt.low ?? pt.price;
-      if (h > hi) hi = h;
-      if (l < lo) lo = l;
-    }
     return {
-      sessionHigh: Number(hi.toFixed(2)),
-      sessionLow: Number(lo.toFixed(2)),
+      sessionHigh: windowStats.sessionHigh,
+      sessionLow: windowStats.sessionLow,
     };
-  }, [points, effectiveChart.spot]);
+  }, [points.length, effectiveChart.spot, windowStats.sessionHigh, windowStats.sessionLow]);
 
   const spread = Math.max(4, sessionHigh - sessionLow);
   const padding = spread * 0.16;
@@ -822,7 +817,9 @@ export function LiveXauChart({
             <span>{formatWireTimestamp(latestWireIso)}</span>
           </div>
           <div className="font-mono tabular-nums text-slate-600">
-            Range ${sessionLow.toLocaleString()}–${sessionHigh.toLocaleString()} · Sup $
+            Range ${sessionLow.toLocaleString()}–${sessionHigh.toLocaleString()} (
+            {windowStats.highLowRangePct.toFixed(2)}%) · Bar σ{' '}
+            {windowStats.realizedBarVolPct.toFixed(2)}% · Sup $
             {effectiveChart.support.toLocaleString()} · Res $
             {effectiveChart.resistance.toLocaleString()}
           </div>

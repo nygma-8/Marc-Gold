@@ -17,7 +17,12 @@ from src.cot_positioning import attach_cot_context, evaluate_cot_positioning
 from src.discord_notifier import NotificationCenter
 from src.fred_dfii10 import fetch_latest_fred_dfii10
 from src.macro_monitor import AlertConfig, MacroSnapshot, evaluate_snapshot
-from src.market_feeds import fetch_dxy_quote, fetch_xau_usd_quote
+from src.market_feeds import (
+    fetch_dxy_quote,
+    fetch_public_dxy_quote,
+    fetch_public_xau_usd_quote,
+    fetch_xau_usd_quote,
+)
 from src.monthly_cycle import get_active_month_checklist
 from src.webhook_dispatcher import post_webhook_with_retry
 
@@ -57,21 +62,52 @@ def build_snapshot_from_feeds(
     timeout_sec = float(extra_cfg.get("request_timeout_sec", 10.0))
     stale = False
 
+    fallback_dxy = prev.dxy_level if prev else 104.90
+    fallback_xau = prev.xau_usd_price if prev else 3653.40
+
     fred_res = fetch_latest_fred_dfii10(
         fallback_yield_pct=prev.real_yield_10y_pct if prev else 2.89,
         timeout_sec=timeout_sec,
         logger=logger,
     )
-    dxy_res = fetch_dxy_quote(
-        fallback_dxy=prev.dxy_level if prev else 104.90,
-        timeout_sec=timeout_sec,
-        logger=logger,
-    )
-    xau_res = fetch_xau_usd_quote(
-        fallback_xau=prev.xau_usd_price if prev else 3653.40,
-        timeout_sec=timeout_sec,
-        logger=logger,
-    )
+
+    if (os.getenv("DXY_FEED_URL") or "").strip():
+        dxy_res = fetch_dxy_quote(
+            fallback_dxy=fallback_dxy,
+            timeout_sec=timeout_sec,
+            logger=logger,
+        )
+        if dxy_res["is_fallback"]:
+            dxy_res = fetch_public_dxy_quote(
+                fallback_dxy=fallback_dxy,
+                timeout_sec=timeout_sec,
+                logger=logger,
+            )
+    else:
+        dxy_res = fetch_public_dxy_quote(
+            fallback_dxy=fallback_dxy,
+            timeout_sec=timeout_sec,
+            logger=logger,
+        )
+
+    if (os.getenv("XAU_USD_FEED_URL") or "").strip():
+        xau_res = fetch_xau_usd_quote(
+            fallback_xau=fallback_xau,
+            timeout_sec=timeout_sec,
+            logger=logger,
+        )
+        if xau_res["is_fallback"]:
+            xau_res = fetch_public_xau_usd_quote(
+                fallback_xau=fallback_xau,
+                timeout_sec=timeout_sec,
+                logger=logger,
+            )
+    else:
+        xau_res = fetch_public_xau_usd_quote(
+            fallback_xau=fallback_xau,
+            timeout_sec=timeout_sec,
+            logger=logger,
+        )
 
     if fred_res["is_fallback"] or dxy_res["is_fallback"] or xau_res["is_fallback"]:
         stale = True

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Play, RotateCcw } from 'lucide-react';
+import { AlertTriangle, BookOpen, CheckCircle2, Download, Play, RotateCcw } from 'lucide-react';
 import { Dfii10Chart } from './Dfii10Chart.tsx';
 import { classifyMacroChannel, evaluateCotPositioning } from '../engine/channelAndCot.ts';
 import {
@@ -8,6 +8,12 @@ import {
   getWebhookStatusDisplay,
   isAlertRuleTriggered,
 } from '../engine/macroMonitor.ts';
+import {
+  formatDfii10Csv,
+  formatResearchPacketJson,
+  isDefaultCotBaseline,
+} from '../engine/researchMetrics.ts';
+import { triggerTextDownload } from '../lib/downloadFile.ts';
 import type {
   AlertTier,
   MonitorDashboardState,
@@ -109,6 +115,7 @@ export function MonitorView({
       managedMoneyShorts: 104000,
       openInterest: 510000,
     });
+  const cotIsBaseline = isDefaultCotBaseline(activeCot);
 
   const handleSubmitEvaluation = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -300,58 +307,90 @@ export function MonitorView({
       {/* Cross-Asset Channel & CFTC Disaggregated COT */}
       <section
         aria-label="Macro channel classification and CFTC COT positioning"
-        className="bg-white border border-slate-200 rounded-lg grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-slate-200"
+        className="bg-white border border-slate-200 rounded-lg overflow-hidden"
       >
-        <div className="p-5">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h2 className="text-xs font-semibold text-slate-900 uppercase tracking-wider">
-              Cross-Asset Channel Classifier
-            </h2>
-            <span
-              className={`text-xs font-mono font-semibold tabular-nums ${
-                activeChannel.regime === 'RATES_HEADWIND'
-                  ? 'text-red-700'
-                  : activeChannel.regime === 'SAFE_HAVEN_TAILWIND'
-                    ? 'text-emerald-700'
-                    : 'text-amber-800'
-              }`}
-            >
-              {activeChannel.regime} · {activeChannel.gold_bias}
-            </span>
+        <div className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
+          <div className="p-5">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h2 className="text-xs font-semibold text-slate-900 uppercase tracking-wider">
+                Cross-Asset Channel Classifier
+              </h2>
+              <span
+                className={`text-xs font-mono font-semibold tabular-nums ${
+                  activeChannel.regime === 'RATES_HEADWIND'
+                    ? 'text-red-700'
+                    : activeChannel.regime === 'SAFE_HAVEN_TAILWIND'
+                      ? 'text-emerald-700'
+                      : 'text-amber-800'
+                }`}
+              >
+                {activeChannel.regime} · {activeChannel.gold_bias}
+              </span>
+            </div>
+            <p className="mt-2 text-sm text-slate-700 leading-relaxed">{activeChannel.summary}</p>
+            <div className="mt-2.5 text-xs font-mono text-slate-500 tabular-nums">
+              DFII10 delta {activeChannel.yield_delta_bps >= 0 ? '+' : ''}
+              {activeChannel.yield_delta_bps.toFixed(2)} bps · DXY delta{' '}
+              {activeChannel.dxy_delta >= 0 ? '+' : ''}
+              {activeChannel.dxy_delta.toFixed(3)}
+            </div>
           </div>
-          <p className="mt-2 text-sm text-slate-700 leading-relaxed">{activeChannel.summary}</p>
-          <div className="mt-2.5 text-xs font-mono text-slate-500 tabular-nums">
-            DFII10 delta {activeChannel.yield_delta_bps >= 0 ? '+' : ''}
-            {activeChannel.yield_delta_bps.toFixed(2)} bps · DXY delta{' '}
-            {activeChannel.dxy_delta >= 0 ? '+' : ''}
-            {activeChannel.dxy_delta.toFixed(3)}
+
+          <div className="p-5">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-xs font-semibold text-slate-900 uppercase tracking-wider">
+                  CFTC Disaggregated COT Positioning
+                </h2>
+                <span className="text-[11px] font-mono text-slate-500">
+                  {cotIsBaseline ? '(Baseline Input — Manual Update)' : '(Evaluated COT Input)'}
+                </span>
+              </div>
+              <span
+                className={`text-xs font-mono font-semibold tabular-nums ${
+                  activeCot.regime === 'CROWDED_LONG'
+                    ? 'text-red-700'
+                    : activeCot.regime === 'LIGHT_OR_SHORT'
+                      ? 'text-emerald-700'
+                      : 'text-slate-700'
+                }`}
+              >
+                {activeCot.regime} · {activeCot.risk_profile}
+              </span>
+            </div>
+            <p className="mt-2 text-sm text-slate-700 leading-relaxed">{activeCot.summary}</p>
+            <div className="mt-2.5 text-xs font-mono text-slate-500 tabular-nums">
+              Net MM {activeCot.net_managed_money >= 0 ? '+' : ''}
+              {activeCot.net_managed_money.toLocaleString()} ({activeCot.net_pct_oi.toFixed(2)}% OI) ·
+              L/S {activeCot.long_short_ratio.toFixed(2)} · OI {activeCot.open_interest.toLocaleString()}
+            </div>
           </div>
         </div>
 
-        <div className="p-5">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h2 className="text-xs font-semibold text-slate-900 uppercase tracking-wider">
-              CFTC Disaggregated COT Positioning
-            </h2>
-            <span
-              className={`text-xs font-mono font-semibold tabular-nums ${
-                activeCot.regime === 'CROWDED_LONG'
-                  ? 'text-red-700'
-                  : activeCot.regime === 'LIGHT_OR_SHORT'
-                    ? 'text-emerald-700'
-                    : 'text-slate-700'
-              }`}
-            >
-              {activeCot.regime} · {activeCot.risk_profile}
-            </span>
+        <details className="border-t border-slate-200 bg-slate-50/70 px-5 py-3 text-xs text-slate-700">
+          <summary className="cursor-pointer font-medium text-slate-800 inline-flex items-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 rounded">
+            <BookOpen className="w-3.5 h-3.5 text-amber-700" aria-hidden="true" />
+            <span>Economic Transmission &amp; Methodology Reference</span>
+          </summary>
+          <div className="mt-3 grid grid-cols-1 md:grid-cols-2 gap-3 text-xs leading-relaxed text-slate-600">
+            <div>
+              <span className="font-semibold text-slate-900">Real Yield Opportunity Cost:</span>{' '}
+              Gold earns no interest. Rising 10Y TIPS real yields (DFII10) raise the risk-free real return foregone by holding bullion.
+            </div>
+            <div>
+              <span className="font-semibold text-slate-900">Fed Futures Implied Move:</span>{' '}
+              <span className="font-mono text-slate-800">(100 − ZQ=F − EFFR) × 100</span> converts CME 30-day Fed Funds pricing into expected basis-point shifts.
+            </div>
+            <div>
+              <span className="font-semibold text-slate-900">Channel Classifier Rules:</span>{' '}
+              <span className="font-mono text-slate-800">RATES_HEADWIND</span> when ΔDFII10 ≥ +5 bps or ΔDXY ≥ +0.25; <span className="font-mono text-slate-800">SAFE_HAVEN_TAILWIND</span> when ΔDFII10 ≤ −5 bps and ΔDXY ≤ −0.25.
+            </div>
+            <div>
+              <span className="font-semibold text-slate-900">COT Crowding &amp; Provenance:</span>{' '}
+              Net % OI = (MM Longs − MM Shorts) / OI × 100 (≥25% crowded liquidation risk; ≤10% light squeeze room). Default 142k / 104k / 510k is a static reference baseline until updated from weekly cftc.gov reports.
+            </div>
           </div>
-          <p className="mt-2 text-sm text-slate-700 leading-relaxed">{activeCot.summary}</p>
-          <div className="mt-2.5 text-xs font-mono text-slate-500 tabular-nums">
-            Net MM {activeCot.net_managed_money >= 0 ? '+' : ''}
-            {activeCot.net_managed_money.toLocaleString()} ({activeCot.net_pct_oi.toFixed(2)}% OI) ·
-            L/S {activeCot.long_short_ratio.toFixed(2)} · OI {activeCot.open_interest.toLocaleString()}
-          </div>
-        </div>
+        </details>
       </section>
 
       {/* Main 2-Column Split: DFII10 Trajectory + Latest Alert Evaluations */}
@@ -453,6 +492,36 @@ export function MonitorView({
             <p className="text-xs text-slate-500 mt-0.5">
               FRED DFII10 CSV, DXY_FEED_URL, XAU_USD_FEED_URL, and fallback integrity state
             </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                triggerTextDownload(
+                  `marc-gold-dfii10-${snapshot.dfii10_observation_date || 'series'}.csv`,
+                  formatDfii10Csv(dfii10_series),
+                  'text/csv;charset=utf-8'
+                )
+              }
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+            >
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Export DFII10 CSV</span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                triggerTextDownload(
+                  `marc-gold-research-packet-${snapshot.dfii10_observation_date || 'snapshot'}.json`,
+                  formatResearchPacketJson(state),
+                  'application/json;charset=utf-8'
+                )
+              }
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+            >
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Export Research JSON</span>
+            </button>
           </div>
         </div>
         <div className="w-full">
